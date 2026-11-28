@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" fill="none">
+  <!-- A magpie in profile: round head with beak, body, long wedge tail, and a white wing patch cut out (even-odd). -->
+  <path fill="#000000" fill-rule="evenodd" d="M30 14C22 14 16 20 16 27C16 29 16.4 30.8 17.2 32.4L4 36L18.6 38.6C20 41 22 43 24.4 44.4C21.6 50 22 58 26 64C32 73 43 77 53 76L96 96L74 70C76 66 77 61 76 56C74 46 66 39 56 37C50 36 44 37 40 39C42 36 44 32 44 27C44 20 38 14 30 14ZM31 22.5A3.5 3.5 0 1 0 31.01 22.5ZM44 52C49 48 58 47 64 52C66 54 66 57 63 58C56 60 48 59 44 56C42.5 55 42.5 53 44 52Z"/>
+</svg>
