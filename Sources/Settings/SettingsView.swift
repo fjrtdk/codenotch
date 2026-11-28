@@ -2457,6 +2457,9 @@ private struct AccountRow: View {
             if provider.id == "krea" {
                 kreaKeyEntry
             }
+            if provider.id == "magpie" {
+                MagpieSettingsView(preferences: preferences) { retry(provider.id) }
+            }
         }
     }
 
