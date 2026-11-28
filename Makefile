@@ -331,8 +331,12 @@ build-ci: gen
 		'<plist version="1.0"><dict>' \
 		'<key>com.apple.security.cs.disable-library-validation</key><true/>' \
 		'</dict></plist>' > $(CI_ENTITLEMENTS)
-	xcodebuild -project $(PROJECT) -scheme $(SCHEME) -destination '$(DEST)' \
+	@# Universal on purpose: a `-destination` naming one arch builds only the
+	@# runner's (arm64), which an Intel Mac cannot run. A generic destination
+	@# with both ARCHS gives one fat binary.
+	xcodebuild -project $(PROJECT) -scheme $(SCHEME) -destination 'generic/platform=macOS' \
 		-configuration Release -derivedDataPath $(CI_DERIVED) \
+		ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO \
 		CODE_SIGN_IDENTITY="-" CODE_SIGN_STYLE=Automatic DEVELOPMENT_TEAM="" \
 		CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=YES \
 		CODE_SIGN_ENTITLEMENTS="$(CI_ENTITLEMENTS)" \
@@ -349,6 +353,9 @@ build-ci: gen
 	@# was built with, and re-sealing the app recomputes its hashes anyway.
 	codesign --force --options runtime --entitlements $(CI_ENTITLEMENTS) \
 		--sign - $(CI_APP)
+	@lipo -archs $(CI_APP)/Contents/MacOS/$(APP_NAME) | tee /dev/stderr | grep -q x86_64 \
+		&& lipo -archs $(CI_APP)/Contents/MacOS/$(APP_NAME) | grep -q arm64 \
+		|| { echo "the CI app is not universal"; exit 1; }
 	@# Proof rather than assumption, because this is invisible until someone
 	@# thinks to look: fail the build if the entitlement came back.
 	@codesign -d --entitlements - --xml $(CI_APP) 2>/dev/null \
