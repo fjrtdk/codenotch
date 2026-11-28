@@ -31,12 +31,17 @@ actor MagpieProvider: UsageProvider {
     static let showsUserDefaultsKey = "magpieShowsAccountUser"
     /// `defaults write com.vinz.codenotch magpieGatewayURL http://127.0.0.1:3425/v1`
     static let gatewayDefaultsKey = "magpieGatewayURL"
+    /// The account keys switched off in Settings. Stored as the hidden set, so
+    /// an account the CLI lists tomorrow shows up on its own.
+    static let hiddenDefaultsKey = "magpieHiddenAccounts"
     static let defaultGatewayURL = URL(string: "http://127.0.0.1:3425/v1")!
 
     nonisolated private let cli: (@Sendable () async throws -> Data)?
     nonisolated private let locateBinary: @Sendable () -> URL?
     nonisolated private let gatewayProbe: @Sendable () async -> Bool
     nonisolated private let showsUser: @Sendable () -> Bool
+    nonisolated private let hiddenAccounts: @Sendable () -> Set<String>
+    nonisolated private let catalog: MagpieAccountCatalog
     nonisolated private let now: @Sendable () -> Date
     nonisolated private let wait: TimeInterval
 
@@ -52,12 +57,18 @@ actor MagpieProvider: UsageProvider {
          showsUser: @escaping @Sendable () -> Bool = {
              UserDefaults.standard.bool(forKey: MagpieProvider.showsUserDefaultsKey)
          },
+         hiddenAccounts: @escaping @Sendable () -> Set<String> = {
+             Set(UserDefaults.standard.stringArray(forKey: MagpieProvider.hiddenDefaultsKey) ?? [])
+         },
+         catalog: MagpieAccountCatalog = .shared,
          now: @escaping @Sendable () -> Date = { Date() },
          wait: TimeInterval = MagpieProvider.defaultWait) {
         self.cli = cli
         self.locateBinary = locateBinary
         self.gatewayProbe = gatewayProbe ?? { await MagpieProvider.probeGateway() }
         self.showsUser = showsUser
+        self.hiddenAccounts = hiddenAccounts
+        self.catalog = catalog
         self.now = now
         self.wait = wait
     }
@@ -84,7 +95,10 @@ actor MagpieProvider: UsageProvider {
 
     func fetchSnapshot(freshness: UsageFreshness) async throws -> ProviderSnapshot {
         let data = try await currentData(force: freshness == .fromSource)
-        let reading = try MagpieUsage.reading(from: data, showsUser: showsUser(), now: now())
+        let everyone = try MagpieUsage.accounts(from: data)
+        catalog.record(everyone)
+        let reading = try MagpieUsage.reading(accounts: everyone, showsUser: showsUser(),
+                                              hidden: hiddenAccounts(), now: now())
         let gatewayLive = await gatewayProbe()
         let summary = Self.summary(gatewayLive: gatewayLive, reading: reading)
         lastSummary = summary
@@ -100,10 +114,13 @@ actor MagpieProvider: UsageProvider {
         )
     }
 
-    /// "Gateway live · 3 of 35 accounts active".
+    /// "Gateway live · 3/35 accounts active". With accounts hidden the count is
+    /// of the ones shown and says so: "3/20 accounts active (15 hidden)".
     static func summary(gatewayLive: Bool, reading: MagpieUsage.Reading) -> String {
         let gateway = gatewayLive ? L10n.t("Gateway live") : L10n.t("Gateway down")
-        return "\(gateway) · \(reading.liveAccountCount)/\(reading.accounts.count) " + L10n.t("accounts active")
+        var text = "\(gateway) · \(reading.liveAccountCount)/\(reading.accounts.count) " + L10n.t("accounts active")
+        if reading.hiddenCount > 0 { text += " (\(reading.hiddenCount) " + L10n.t("hidden") + ")" }
+        return text
     }
 
     // MARK: - The cached CLI run

@@ -258,7 +258,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 + webProviders
                 + customProviders
                 + remoteProviders
-            preferences.reconcile(discoveredIDs: allProviders.map(\.id))
+            preferences.reconcile(
+                discoveredIDs: allProviders.map(\.id),
+                // Magpie starts on where its CLI is installed.
+                detectedIDs: MagpieCLI.locateBinary() == nil ? [] : ["magpie"])
             let store = UsageStore(
                 providers: allProviders,
                 disconnected: preferences.disconnectedIDs(among: allProviders.map(\.id)),

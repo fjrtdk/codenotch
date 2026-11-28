@@ -147,4 +147,87 @@ final class MagpieUsageTests: XCTestCase {
         XCTAssertTrue(accounts[0].on)
         XCTAssertFalse(accounts[0].active)
     }
+
+    // MARK: Account identity and hiding
+
+    private static let repeated = """
+    [{"agent":"codex","user":"alice","plan":"Plus","active":true,"on":true,"windows":[{"name":"5h","used":10,"remaining":90}]},
+     {"agent":"codex","user":"bob","plan":"Pro","active":true,"on":true,"windows":[{"name":"5h","used":80,"remaining":20}]},
+     {"agent":"kiro","user":"alice","plan":"Free","active":true,"on":true,"windows":[{"name":"Credits","used":1,"remaining":99}]}]
+    """
+
+    func testIDsAreStableHashesAndNeverCarryTheAddress() throws {
+        let first = try MagpieUsage.accounts(from: Data(Self.repeated.utf8))
+        XCTAssertEqual(first.count, 3)
+        XCTAssertEqual(Set(first.map(\.key)).count, 3)
+        for account in first {
+            XCTAssertFalse(account.key.contains("alice"))
+            XCTAssertFalse(account.key.contains("bob"))
+        }
+        XCTAssertTrue(first[0].key.hasPrefix("codex-"))
+        // Reordering the CLI's list does not change who is who.
+        let reordered = Self.repeated.replacingOccurrences(
+            of: #"{"agent":"kiro","user":"alice","plan":"Free","active":true,"on":true,"windows":[{"name":"Credits","used":1,"remaining":99}]}"#,
+            with: "")
+        XCTAssertNotEqual(reordered, Self.repeated)
+        let swapped = """
+        [{"agent":"kiro","user":"alice","plan":"Free","active":true,"on":true,"windows":[]},
+         {"agent":"codex","user":"bob","plan":"Pro","active":true,"on":true,"windows":[]},
+         {"agent":"codex","user":"alice","plan":"Plus","active":true,"on":true,"windows":[]}]
+        """
+        let second = try MagpieUsage.accounts(from: Data(swapped.utf8))
+        XCTAssertEqual(second.map(\.key), [first[2].key, first[1].key, first[0].key])
+        // Case and padding in the user do not matter.
+        let padded = try MagpieUsage.accounts(from: Data(#"[{"agent":"codex","user":" ALICE "}]"#.utf8))
+        XCTAssertEqual(padded[0].key, first[0].key)
+    }
+
+    func testRepeatedAgentsAreNumberedInTitlesAndSingleOnesAreNot() throws {
+        let accounts = try MagpieUsage.accounts(from: Data(Self.repeated.utf8))
+        XCTAssertEqual(MagpieUsage.accountTitle(accounts[0], showsUser: false), "codex #1 · Plus")
+        XCTAssertEqual(MagpieUsage.accountTitle(accounts[1], showsUser: false), "codex #2 · Pro")
+        XCTAssertEqual(MagpieUsage.accountTitle(accounts[2], showsUser: false), "kiro · Free")
+        XCTAssertEqual(MagpieUsage.accountTitle(accounts[2], showsUser: true), "kiro · Free · alice")
+        XCTAssertTrue(MagpieUsage.groupLabel(for: accounts[1], showsUser: false).hasPrefix("codex #2 · active"))
+    }
+
+    func testAnExactRepeatStillGetsItsOwnKey() throws {
+        let twins = try MagpieUsage.accounts(from: Data(
+            #"[{"agent":"a","user":"u"},{"agent":"a","user":"u"},{"agent":"b"},{"agent":"b"}]"#.utf8))
+        XCTAssertEqual(Set(twins.map(\.key)).count, 4)
+        XCTAssertTrue(twins[1].key.hasSuffix("#2"))
+        XCTAssertEqual(twins[2].key, "b")
+        XCTAssertEqual(twins[3].key, "b#2")
+    }
+
+    func testHidingRemovesAnAccountFromTheRowsTheRingAndTheCount() throws {
+        let accounts = try MagpieUsage.accounts(from: Data(Self.repeated.utf8))
+        let all = try MagpieUsage.reading(accounts: accounts)
+        XCTAssertEqual(all.headlineID, "magpie:\(accounts[1].key):5h", "bob's 80% is the tightest")
+        XCTAssertEqual(all.hiddenCount, 0)
+
+        let hidden = try MagpieUsage.reading(accounts: accounts, hidden: [accounts[1].key])
+        XCTAssertEqual(hidden.hiddenCount, 1)
+        XCTAssertEqual(hidden.accounts.count, 2)
+        XCTAssertEqual(hidden.liveAccountCount, 2)
+        XCTAssertFalse(hidden.windows.contains { $0.id.contains(accounts[1].key) })
+        XCTAssertEqual(hidden.headlineID, "magpie:\(accounts[0].key):5h", "the ring ignores the hidden account")
+        XCTAssertEqual(hidden.windows.compactMap(\.group).filter { $0.hasPrefix("codex") }.count, 1)
+    }
+
+    func testANewAccountShowsUpWithoutAnyChoice() throws {
+        let before = try MagpieUsage.accounts(from: Data(Self.repeated.utf8))
+        let hiddenSet: Set<String> = [before[1].key]
+        let later = Self.repeated.replacingOccurrences(of: "]}]", with: "]},{\"agent\":\"grok\",\"user\":\"carol\",\"active\":true,\"on\":true,\"windows\":[{\"name\":\"Weekly\",\"used\":3,\"remaining\":97}]}]")
+        let after = try MagpieUsage.reading(from: Data(later.utf8), hidden: hiddenSet)
+        XCTAssertEqual(after.accounts.map(\.agent), ["codex", "kiro", "grok"])
+        XCTAssertEqual(after.hiddenCount, 1)
+    }
+
+    func testHidingEverythingIsAnErrorNotAnEmptyRing() throws {
+        let accounts = try MagpieUsage.accounts(from: Data(Self.repeated.utf8))
+        XCTAssertThrowsError(try MagpieUsage.reading(accounts: accounts, hidden: Set(accounts.map(\.key)))) { error in
+            guard case UsageProviderError.nothingMetered = error else { return XCTFail("\(error)") }
+        }
+    }
 }

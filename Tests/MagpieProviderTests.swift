@@ -16,7 +16,15 @@ final class MagpieProviderTests: XCTestCase {
         var now = MagpieFixture.now
     }
 
+    private func isolatedCatalog() -> MagpieAccountCatalog {
+        let name = "MagpieProviderTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: name)!
+        defaults.removePersistentDomain(forName: name)
+        return MagpieAccountCatalog(defaults: defaults)
+    }
+
     private func provider(runs: Counter, clock: Clock = Clock(), live: Bool = true,
+                          hidden: Set<String> = [], catalog: MagpieAccountCatalog? = nil,
                           output: @escaping @Sendable () throws -> Data = { MagpieFixture.data },
                           wait: TimeInterval = 5) -> MagpieProvider {
         MagpieProvider(
@@ -24,9 +32,38 @@ final class MagpieProviderTests: XCTestCase {
             locateBinary: { nil },
             gatewayProbe: { live },
             showsUser: { false },
+            hiddenAccounts: { hidden },
+            catalog: catalog ?? isolatedCatalog(),
             now: { clock.now },
             wait: wait
         )
+    }
+
+    func testHiddenAccountsLeaveTheViewTheRingAndTheCount() async throws {
+        let snapshot = try await provider(runs: Counter(), hidden: ["workbuddy-ai"]).fetchSnapshot()
+        XCTAssertFalse(snapshot.windows.contains { $0.id.hasPrefix("magpie:workbuddy-ai:") })
+        XCTAssertFalse(snapshot.windows.compactMap(\.group).contains { $0.hasPrefix("workbuddy-ai") })
+        XCTAssertEqual(snapshot.windowGroupCount, 4)
+        // The ring moves to the tightest remaining live window (trae-global is lapsed).
+        XCTAssertEqual(snapshot.headlineID, "magpie:codex:weekly")
+        XCTAssertEqual(snapshot.plan, "Gateway live · 2/4 accounts active (1 hidden)")
+    }
+
+    func testTheCatalogKeepsHiddenAccountsSoTheyCanBeSwitchedBackOn() async throws {
+        let catalog = isolatedCatalog()
+        _ = try await provider(runs: Counter(), hidden: ["codex", "kimi"], catalog: catalog).fetchSnapshot()
+        XCTAssertEqual(catalog.entries.map(\.id), ["workbuddy-ai", "trae-global", "cline", "codex", "kimi"])
+    }
+
+    func testEveryAccountHiddenIsSaidNotShownAsEmpty() async {
+        let all: Set<String> = ["workbuddy-ai", "trae-global", "cline", "codex", "kimi"]
+        do {
+            _ = try await provider(runs: Counter(), hidden: all).fetchSnapshot()
+            XCTFail("expected a throw")
+        } catch UsageProviderError.nothingMetered {
+        } catch {
+            XCTFail("\(error)")
+        }
     }
 
     func testSnapshotCarriesEveryAccountAndTheGatewayState() async throws {
@@ -112,7 +149,7 @@ final class MagpieProviderTests: XCTestCase {
     }
 
     func testNoBinaryMeansAbsent() async {
-        let p = MagpieProvider(locateBinary: { nil }, gatewayProbe: { false })
+        let p = MagpieProvider(locateBinary: { nil }, gatewayProbe: { false }, catalog: isolatedCatalog())
         XCTAssertFalse(p.isVisibleWhenAbsent)
         XCTAssertNil(p.account())
         do {

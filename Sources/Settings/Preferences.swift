@@ -58,6 +58,23 @@ final class Preferences: ObservableObject {
         didSet { defaults.set(phoneLinkEnabled, forKey: Keys.phoneLinkEnabled) }
     }
 
+    /// Magpie: the account keys switched off in Settings (a new account shows
+    /// up on its own), whether addresses are drawn, and where the CLI is. The
+    /// provider reads the same three keys straight from the store.
+    @Published var magpieHiddenAccounts: Set<String> {
+        didSet { defaults.set(Array(magpieHiddenAccounts).sorted(), forKey: MagpieProvider.hiddenDefaultsKey) }
+    }
+    @Published var magpieShowsAccountUser: Bool {
+        didSet { defaults.set(magpieShowsAccountUser, forKey: MagpieProvider.showsUserDefaultsKey) }
+    }
+    @Published var magpieCLIPath: String {
+        didSet {
+            let trimmed = magpieCLIPath.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty { defaults.removeObject(forKey: MagpieCLI.pathDefaultsKey) }
+            else { defaults.set(trimmed, forKey: MagpieCLI.pathDefaultsKey) }
+        }
+    }
+
     @Published var phoneLinkPort: Int {
         didSet { defaults.set(phoneLinkPort, forKey: Keys.phoneLinkPort) }
     }
@@ -1211,6 +1228,9 @@ final class Preferences: ObservableObject {
         // says where it listens, and 1234 is what it ships with.
         self.phoneLinkEnabled = defaults.object(forKey: Keys.phoneLinkEnabled) as? Bool ?? false
         self.phoneLinkPort = defaults.object(forKey: Keys.phoneLinkPort) as? Int ?? 8788
+        self.magpieHiddenAccounts = Set(defaults.stringArray(forKey: MagpieProvider.hiddenDefaultsKey) ?? [])
+        self.magpieShowsAccountUser = defaults.bool(forKey: MagpieProvider.showsUserDefaultsKey)
+        self.magpieCLIPath = defaults.string(forKey: MagpieCLI.pathDefaultsKey) ?? ""
 
         self.lmstudioEndpoint = (try? LMStudioEndpoint.parse(
             defaults.string(forKey: Keys.lmstudioEndpoint)
@@ -1529,6 +1549,16 @@ final class Preferences: ObservableObject {
             || CodexProfile.isCodex(providerID: providerID)
     }
 
+    func isMagpieAccountShown(_ id: String) -> Bool { !magpieHiddenAccounts.contains(id) }
+
+    func setMagpieAccount(_ id: String, shown: Bool) {
+        if shown { magpieHiddenAccounts.remove(id) } else { magpieHiddenAccounts.insert(id) }
+    }
+
+    /// Providers that start on when their command-line tool is found, and
+    /// stay off otherwise. Never overrides a choice: see `reconcile`.
+    nonisolated static let autoDetectedIDs: Set<String> = ["magpie"]
+
     /// Model cells are `providerID:model:…`. A new loaded model is not a new
     /// provider, and absence on the provider on-list cannot mean on for these.
     static func isModelCell(_ id: String) -> Bool {
@@ -1546,7 +1576,7 @@ final class Preferences: ObservableObject {
             // Absence from the old off-list means on — for providers that
             // off-list could have named. MiniMax did not exist then, so
             // missing from it is not a choice to show it.
-            if providerID == "minimax" { return false }
+            if providerID == "minimax" || Self.autoDetectedIDs.contains(providerID) { return false }
             return !hidden.contains(providerID)
         }
         return Self.isDefaultOnFamily(providerID)
@@ -1586,16 +1616,26 @@ final class Preferences: ObservableObject {
     /// inverts that off-list against `discoveredIDs`. After that, only a
     /// never-seen Claude or Codex id is added automatically. Model cells stay
     /// on `disabledModels` and are not inverted.
-    func reconcile(discoveredIDs: [String]) {
+    ///
+    /// `detectedIDs` are providers that are on by default only where their
+    /// tool is installed (`autoDetectedIDs`, today Magpie). A provider that
+    /// is auto-detectable but not detected is left out of `seenProviders`, so
+    /// installing the tool later still counts as its first appearance — while
+    /// a provider already seen, switched off by hand, is never switched back.
+    func reconcile(discoveredIDs: [String], detectedIDs: Set<String> = []) {
         let discovered = Set(discoveredIDs.filter { !Self.isModelCell($0) })
+        let undetected = Self.autoDetectedIDs.subtracting(detectedIDs)
+        func isDefaultOn(_ id: String) -> Bool {
+            Self.isDefaultOnFamily(id) || (Self.autoDetectedIDs.contains(id) && detectedIDs.contains(id))
+        }
         if defaults.object(forKey: Keys.connected) != nil {
             connectedProviders.subtract(connectedProviders.filter(Self.isModelCell))
             seenProviders.subtract(seenProviders.filter(Self.isModelCell))
             let novel = discovered.subtracting(seenProviders)
-            for id in novel where Self.isDefaultOnFamily(id) {
+            for id in novel where isDefaultOn(id) {
                 connectedProviders.insert(id)
             }
-            seenProviders.formUnion(discovered)
+            seenProviders.formUnion(discovered.subtracting(undetected))
             return
         }
         if let hidden = pendingHidden {
@@ -1604,12 +1644,13 @@ final class Preferences: ObservableObject {
             connectedProviders = discovered
                 .subtracting(hidden.filter { !Self.isModelCell($0) })
                 .subtracting(["minimax"])
-            seenProviders = discovered
+                .union(discovered.filter { Self.autoDetectedIDs.contains($0) && detectedIDs.contains($0) })
+            seenProviders = discovered.subtracting(undetected)
             pendingHidden = nil
             return
         }
-        connectedProviders = Set(discovered.filter(Self.isDefaultOnFamily))
-        seenProviders = discovered
+        connectedProviders = Set(discovered.filter(isDefaultOn))
+        seenProviders = discovered.subtracting(undetected)
     }
 
     /// What `UsageStore` still treats as the off-list, among ids it knows.
