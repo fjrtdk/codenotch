@@ -166,10 +166,6 @@ final class MagpieUsageTests: XCTestCase {
         }
         XCTAssertTrue(first[0].key.hasPrefix("codex-"))
         // Reordering the CLI's list does not change who is who.
-        let reordered = Self.repeated.replacingOccurrences(
-            of: #"{"agent":"kiro","user":"alice","plan":"Free","active":true,"on":true,"windows":[{"name":"Credits","used":1,"remaining":99}]}"#,
-            with: "")
-        XCTAssertNotEqual(reordered, Self.repeated)
         let swapped = """
         [{"agent":"kiro","user":"alice","plan":"Free","active":true,"on":true,"windows":[]},
          {"agent":"codex","user":"bob","plan":"Pro","active":true,"on":true,"windows":[]},
